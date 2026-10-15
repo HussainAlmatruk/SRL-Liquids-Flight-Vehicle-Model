@@ -5,15 +5,25 @@ Tank Sizing and Vehicle Mass Model
 
 Description:
 This script performs a trade study for the design of the propellant and
-pressurant tanks for the Taipan liquid rocket engine. Modular functions
+pressurant tanks for the Liquid Flight Vehicle (current engine: Scorpion).
+The heritage Taipan configuration is retained. Modular functions
 stored in the V3_Files folder perform each major calculation stage. The
 main script is responsible for calling functions in the correct order and
-passing outputs between them. All inputs live in getInputs.m and all
+passing outputs between them. Editable inputs live in Vehicles/ and all
 physical constants and unit conversions live in getConstants.m.
 
+Read the model in this order:
+  1. getInputs loads the selected vehicle and derives engine performance.
+  2. solveBurnTime (Scorpion only) tries durations using the sizing/thermal
+     model and returns the longest one that satisfies the design limits.
+  3. calcMassAndSizing sizes the selected burn and returns the final masses.
+  4. runFlightSimulation uses those masses, engine inputs and burn duration.
+  5. displayResults, plotVehicleStackup and writeResults report the results.
+Optional developer checks are in Extra_Function/runModelChecks.m; they are
+not called during a normal run. The README explains the file structure.
+
 Authors: Hussain Almatruk, Jonathan Forte
-Last Updated: 03/12/2026
-(Added coupled pressurant blowdown model)
+Last Updated: 10/12/2026
 ---------------------------------------------------------------------------
 %}
 
@@ -28,19 +38,34 @@ catch
     set(groot, 'defaultFigureColor', 'w');
     set(groot, 'defaultAxesColor', 'w');
 end
-addpath('V3_Files');    % Add the V3_Files folder to the MATLAB search path so all functions can be found
-addpath('Vehicles');    % Add the Vehicles folder to the MATLAB search path so vehicle files can be found
+% Resolve paths from this script, including when launched outside the repo.
+model_root = fileparts(mfilename('fullpath'));
+cd(model_root); % Legacy vehicle inputs and output templates use the repo root.
+addpath(fullfile(model_root, 'V3_Files'));
+addpath(fullfile(model_root, 'Vehicles'));
 
 %% 1.0 - CONSTANTS & INPUTS
 % Constants and inputs are loaded from their dedicated functions.
 % To change a physical constant or unit conversion, edit getConstants.m.
-% To change a design input or parameter, edit the vehicle-specific file in V3_Files.
+% To change a design input or parameter, edit the matching file in Vehicles/.
 
 % --- Select Vehicle Config ---
 vehicle_name = 'Scorpion'; 
 
 C = getConstants();                   % [struct] All physical constants and unit conversion factors
 P = getInputs(vehicle_name, C);       % [struct] All vehicle and design input parameters
+
+% Scorpion's burn is calculated before the final sizing and flight runs.
+% The trial sizing calls stay inside solveBurnTime; the explicit sizing call
+% in Section 2 below provides all outputs for the selected design.
+% Taipan keeps its original fixed duration and all original input values.
+if isfield(P, 'solve_burn_time') && P.solve_burn_time
+    [P, burn_solution] = solveBurnTime(P, C);
+    P.burn_solution = burn_solution; % [struct] Selected duration and limiting constraint
+    fprintf('\nLongest feasible burn on %.3f s grid: %.3f s (thermal cap %.1f s)\n', ...
+        P.dt_burn_search_s, P.t_burn_s, P.t_burn_max_s);
+    fprintf('Limiting constraint: %s\n', burn_solution.limiting_constraint);
+end
 
 %% 2.0 - CALCULATIONS
 % This section should not be modified unless equations are being updated or the initial code is done and is now being itirated on to optimize values
@@ -104,7 +129,14 @@ displayResults( ...
     P, C);
 
 
-% Writes outputs to excel spreadhseet
+% Generate the current stackup before writeResults embeds it on Windows.
+plotVehicleStackup(vehicle_name, ...
+    d_ox_tank_m, l_cyl_ox_m, l_ox_tank_total_m, ...
+    d_fuel_tank_m, l_cyl_fuel_m, l_fuel_tank_total_m, ...
+    d_pressurant_tank_outer_m, l_cyl_pressurant_m, l_pressurant_tank_total_m, ...
+    P.gap_lox_fuel_m, P.gap_fuel_pres_m);
+
+% Writes outputs to Excel spreadsheet.
 if P.writedata
     writeResults( ...
         m_ox_kg, m_fuel_kg, m_pressurant_gas_kg,                                           ...
@@ -128,13 +160,3 @@ if P.writedata
         P, C);
 end
 
-% Plot the 2D and 3D visual stackup of the tanks
-plotVehicleStackup( vehicle_name, ...
-    d_ox_tank_m, l_cyl_ox_m, l_ox_tank_total_m, ...
-    d_fuel_tank_m, l_cyl_fuel_m, l_fuel_tank_total_m, ...
-    d_pressurant_tank_outer_m, l_cyl_pressurant_m, l_pressurant_tank_total_m, ...
-    P.gap_lox_fuel_m, P.gap_fuel_pres_m);
-
-
-%% 5.0 - TEST SECTION
-% you can use this section temporarly to test that github works for you and the changes you make are actually working

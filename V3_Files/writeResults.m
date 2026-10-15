@@ -63,7 +63,11 @@ writematrix([d_pressurant_tank_outer_m;2*r_pressurant_internal_m;t_pressurant_ta
 % --- Flight Performance ---
 writematrix([twr_ratio;delta_v_ms;f_drag_max_n;maxq_pa;h_max_m/.3048],P.writefilename,'Sheet',2,'Range','C5:C9');
 
-runlength = find(acceleration_ms2(2:end)==0,1,'first')-1;
+if isfield(P, 'c_eff_vac_ideal_ms')
+    runlength = numel(t_s); % Scorpion returns only simulated samples.
+else
+    runlength = find(acceleration_ms2(2:end)==0,1,'first')-1;
+end
 writematrix(runlength,P.writefilename,'Sheet',2,'Range','V3:V3');
 
 runstring = strcat('W3:W',num2str(runlength+3));
@@ -74,7 +78,55 @@ runstring = strcat('Z3:Z',num2str(runlength+3));
 writematrix(velocity_ms',P.writefilename,'Sheet',2,'Range',runstring);
 runstring = strcat('AA3:AA',num2str(runlength+3));
 writematrix(altitude_m',P.writefilename,'Sheet',2,'Range',runstring);
+
+% Include the engine basis and burn constraints beside the numerical result.
+% Three plain columns keep these assumptions readable on any Excel platform.
+if isfield(P, 'burn_solution')
+    design_summary = {
+        'Parameter', 'Value', 'Units / basis';
+        'Vehicle', 'Liquid Flight Vehicle / Scorpion', '';
+        'Vehicle diameter', P.d_vehicle_outer_m / C.IN_TO_M, 'in';
+        'Chamber pressure', P.p_chamber_pa / C.PSI_TO_PA, 'psia';
+        'Total propellant mass flow', P.m_dot_total_kgs, 'kg/s';
+        'Oxidizer/fuel mass ratio', P.o_f_ratio, 'kg/kg';
+        'Physical exit velocity', P.v_exit_ms, 'm/s; ideal CEA';
+        'Vacuum effective velocity', P.c_eff_vac_ideal_ms, 'm/s; ideal CEA';
+        'Ambient pressure', P.p_ambient_reference_pa, 'Pa absolute';
+        'Ideal thrust', P.f_reference_ideal_n, 'N';
+        'Provisional net-thrust factor', P.thrust_efficiency_ratio, 'unitless; not measured';
+        'Thrust', P.f_thrust_n, 'N';
+        'Effective exhaust velocity', P.c_eff_reference_ms, 'm/s';
+        'Specific impulse', P.i_sp_s, 's';
+        'Throat diameter', P.d_nozzle_throat_m * C.M_TO_MM, 'mm';
+        'Expansion area ratio', P.nozzle_expansion_ratio, 'unitless';
+        'Burn duration', P.t_burn_s, 's; longest feasible on the search grid';
+        'Burn search resolution', P.dt_burn_search_s, 's';
+        'Thermal duration cap', P.t_burn_max_s, 's; imposed assumption';
+        'Limiting constraint', P.burn_solution.limiting_constraint, '';
+        'Next longer rejected burn', P.burn_solution.next_rejected_burn_s, 's; NaN if cap passed';
+        'Minimum simulated bottle pressure', P.burn_solution.p_pressurant_min_pa / C.PSI_TO_PA, 'psia';
+        'Required bottle pressure', P.p_pressurant_min_pa / C.PSI_TO_PA, 'psia';
+        'Regulator pressure margin', P.p_regulator_margin_pa / C.PSI_TO_PA, 'psi differential; TODO confirm';
+        'LOX feed pressure', P.p_op_ox_tank_pa / C.PSI_TO_PA, 'psia; review injector/line-loss budget';
+        'Fuel feed pressure', P.p_op_fuel_tank_pa / C.PSI_TO_PA, 'psia; review injector/line-loss budget';
+        'Cylinder name', P.pressurant_tank_name, 'Confirm purchased part and valve';
+        'Cylinder water volume', P.cots_tank_volume_m3 * 1000, 'L';
+        'Cylinder empty mass with valve', P.cots_tank_mass_kg, 'kg; excludes stored gas';
+        'Non-tank length allowance', P.l_non_tank_allowance_m, 'm; zero means tanks-only constraint';
+        'Airframe wall thickness', P.wall_thickness_m, 'm; TODO confirm dimension';
+        'Radial clearance', P.inner_clearance_m, 'm; TODO confirm dimension';
+        'Pressurant approximation', 'Ideal gas with constant thermal properties', 'No real-gas or phase-change model';
+        'Aerodynamics', 'Four-inch RASAero coefficients', 'Replace for eight-inch vehicle';
+        'Delta-V interpretation', 'Constant effective exhaust velocity at launch', 'Actual flight thrust varies with ambient pressure';
+        };
+    writecell(design_summary, P.writefilename, 'Sheet', 'Engine and Burn Sizing', 'Range', 'A1');
+end
+
 % --- 3.0 Post-Processing (COM Server Image Injection & Sheet Organization) ---
+% COM is Windows-only; numerical sheets and separate PNGs work on macOS.
+if ~ispc
+    return
+end
 try
     % Full paths required for COM server
     full_xlsx_path = fullfile(pwd, P.writefilename);

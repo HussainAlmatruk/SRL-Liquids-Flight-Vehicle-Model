@@ -75,7 +75,7 @@ Outputs:
   t_pressurant_tank_m        - [m]       Pressurant tank wall thickness
   l_cyl_pressurant_m         - [m]       Length of pressurant tank cylindrical section
   m_empty_pressurant_tank_kg - [kg]      Total empty mass of the COPV (shell + liner)
-  m_misc_and_plumbing_kg     - [kg]      Combined misc and plumbing mass (= total dry tank mass, see Section 1.6 of getInputs.m)
+  m_misc_and_plumbing_kg     - [kg]      Combined misc/plumbing allowance plus added dry mass
   l_ox_tank_total_m          - [m]       Total length of the LOX tank
   l_fuel_tank_total_m        - [m]       Total length of the Fuel tank
   l_pressurant_tank_total_m  - [m]       Total length of the Pressurant tank
@@ -113,7 +113,14 @@ Outputs:
 
 % Calculate propellant mass flow rates
 % Total flow rate from thrust and Isp: mdot = F / (Isp * g)
-m_dot_total_kgs = P.f_thrust_n / (P.i_sp_s * C.g_earth_ms2);             % [kg/s] Total propellant mass flow rate
+if isfield(P, 'm_dot_total_kgs')
+    % Scorpion: mass flow is an input, whereas thrust and Isp are derived.
+    validateattributes(P.t_burn_s, {'numeric'}, {'scalar','real','finite','positive'});
+    m_dot_total_kgs = P.m_dot_total_kgs;                               % [kg/s]
+else
+    % Heritage Taipan path: retain its original thrust/Isp relationship.
+    m_dot_total_kgs = P.f_thrust_n / (P.i_sp_s * C.g_earth_ms2);        % [kg/s]
+end
 m_dot_ox_kgs    = m_dot_total_kgs * (P.o_f_ratio / (1 + P.o_f_ratio));   % [kg/s] Oxidizer mass flow rate
 m_dot_fuel_kgs  = m_dot_total_kgs / (1 + P.o_f_ratio);                   % [kg/s] Fuel mass flow rate
 
@@ -150,6 +157,8 @@ r_fuel_tank_m = d_fuel_tank_m / 2;    % [m] Outer radius of cylindrical Fuel tan
 
 % Calculate tank design pressures
 % Design pressure = operating pressure * safety factor
+% Scorpion operating pressures are absolute. These wall loads assume vacuum
+% outside the tanks, conservatively bounding the pressure differential aloft.
 p_design_ox_pa   = P.p_op_ox_tank_pa   * P.safety_factor; % [Pa] Design pressure for LOX tank
 p_design_fuel_pa = P.p_op_fuel_tank_pa * P.safety_factor; % [Pa] Design pressure for Fuel tank
 
@@ -161,6 +170,14 @@ if ~P.prescribe_t
 else
     t_cyl_ox_m   = P.t_cyl_ox_prescribed_m;    % [m] Prescribed LOX tank wall thickness
     t_cyl_fuel_m = P.t_cyl_fuel_prescribed_m;   % [m] Prescribed Fuel tank wall thickness
+end
+
+if isfield(P, 'solve_burn_time') && P.solve_burn_time
+    % Reject impossible geometry before evaluating thermal calculations.
+    if t_cyl_ox_m <= 0 || t_cyl_fuel_m <= 0 || ...
+            t_cyl_ox_m >= r_ox_tank_m || t_cyl_fuel_m >= r_fuel_tank_m
+        error('FlightVehicle:TankGeometry', 'Tank wall thickness leaves no usable interior.');
+    end
 end
 
 % Calculate internal volume of the two 2:1 ellipsoidal end caps per tank
@@ -177,6 +194,11 @@ v_cyl_fuel_m3 = v_total_fuel_tank_m3 - v_caps_fuel_m3; % [m^3]
 % L_cyl = V_cyl / (pi * r_inner^2)
 l_cyl_ox_m   = v_cyl_ox_m3   / (pi * (r_ox_tank_m   - t_cyl_ox_m)^2);   % [m]
 l_cyl_fuel_m = v_cyl_fuel_m3 / (pi * (r_fuel_tank_m - t_cyl_fuel_m)^2); % [m]
+
+if isfield(P, 'solve_burn_time') && P.solve_burn_time && ...
+        (l_cyl_ox_m < 0 || l_cyl_fuel_m < 0)
+    error('FlightVehicle:TankGeometry', 'Required volume is smaller than the selected end caps.');
+end
 
 % Calculate empty tank masses
 % Mass = material_density * (volume of shell material)
@@ -368,10 +390,16 @@ else
     v_pressurant_tank_m3      = v_pressurant_tank_internal_m3;     % [m^3]
 end % end COTS/COPV toggle
 
-%% --- 3. MASS ASSUMPTION (Section 1.6 of getInputs.m) ---
-% The combined mass of plumbing and miscellaneous items is assumed equal to
-% the total dry tank mass. Computed here because it depends on tank masses.
+%% --- 3. MISCELLANEOUS AND ADDED VEHICLE MASS ---
+% The baseline plumbing/miscellaneous allowance equals the total dry tank
+% mass. Added dry mass is a separate vehicle-level increment, counted once.
+% It remains in both liftoff and burnout mass and is not bottle thermal mass.
 m_misc_and_plumbing_kg = m_empty_ox_tank_kg + m_empty_fuel_tank_kg + m_empty_pressurant_tank_kg; % [kg]
+if isfield(P, 'm_additional_dry_kg')
+    validateattributes(P.m_additional_dry_kg, {'numeric'}, ...
+        {'scalar','real','finite','nonnegative'}, '', 'm_additional_dry_kg');
+    m_misc_and_plumbing_kg = m_misc_and_plumbing_kg + P.m_additional_dry_kg; % [kg]
+end % Heritage inputs without this field keep the original mass assumption.
 
 %% --- 4. VEHICLE GEOMETRY STACKUP ---
 % For 2:1 ellipsoidal caps, each cap's height is r/2. Two caps add d/2.
@@ -392,8 +420,18 @@ end
 % Simplified total vehicle length (tanks stacked end-to-end)
 % NOTE: A real stackup would include engine, avionics, recovery bay, etc.
 l_total_vehicle_m = l_ox_tank_total_m + l_fuel_tank_total_m + l_pressurant_tank_total_m + P.gap_lox_fuel_m + P.gap_fuel_pres_m; % [m]
+if isfield(P, 'l_non_tank_allowance_m')
+    l_total_vehicle_m = l_total_vehicle_m + P.l_non_tank_allowance_m; % [m]
+end
 
 %% --- 5. VEHICLE MASS BUILDUP & STATIC PERFORMANCE ---
+
+if isfield(P, 'm_dot_total_kgs') && P.use_thermal_model && P.use_blowdown_model
+    % V2 returns the bottle's initial gas load, excluding pre-pressed ullages.
+    % Include that ullage N2 in Scorpion's launch/final mass: it stays onboard.
+    m_pressurant_gas_kg = m_pressurant_gas_kg + ...
+        m_ox_ullage_history_kg(1) + m_fuel_ullage_history_kg(1); % [kg] System N2
+end
 
 % Total vehicle liftoff mass
 m_total_kg = m_empty_ox_tank_kg + m_empty_fuel_tank_kg + m_ox_kg + m_fuel_kg ...

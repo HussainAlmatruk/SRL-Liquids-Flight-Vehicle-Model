@@ -3,7 +3,7 @@ function C = getConstants()
 ---------------------------------------------------------------------------
 getConstants
   Returns a struct containing all fixed physical constants and unit
-  conversion factors used throughout the Taipan model. Nothing in this
+  conversion factors used throughout the Liquid Flight Vehicle model. Nothing in this
   file should ever need to change unless a constant definition is being
   corrected.
 

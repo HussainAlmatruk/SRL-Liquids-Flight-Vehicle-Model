@@ -40,6 +40,12 @@ Outputs:
 
 %% --- VALIDATION CHECKS ---
 warning_messages = {};
+% Scorpion may require regulator headroom above the feed setpoint. Use the
+% same threshold in every text/plot check as in the burn-duration solver.
+p_required_pa = max(P.p_op_ox_tank_pa, P.p_op_fuel_tank_pa); % [Pa]
+if isfield(P, 'p_pressurant_min_pa')
+    p_required_pa = P.p_pressurant_min_pa; % [Pa absolute]
+end
 
 if twr_ratio < P.twr_minimum_ratio
     warning_messages{end+1} = sprintf('TWR is %.2f, which is below the minimum requirement of %.1f.', twr_ratio, P.twr_minimum_ratio);
@@ -79,8 +85,23 @@ else
     fprintf('  Tank Stack Order:      LOX_BOTTOM_BASELINE (default)\n');
 end
 fprintf('  Tank Outer Diameter:   %.4f m (%.3f in)\n', P.d_tank_outer_m, P.d_tank_outer_m * C.M_TO_IN);
-if strcmp(P.vehicle_name, 'Scorpion')
-    fprintf('                         (Note: 6.675 in actual OD for 6 in nominal tank size)\n');
+if isfield(P, 'c_eff_vac_ideal_ms')
+    fprintf('  Vehicle Outer Diameter: %.3f in\n', P.d_vehicle_outer_m / C.IN_TO_M);
+    fprintf('  Chamber Pressure:       %.2f psia\n', P.p_chamber_pa / C.PSI_TO_PA);
+    fprintf('  Propellant Mass Flow:   %.4f kg/s\n', P.m_dot_total_kgs);
+    fprintf('  Ideal Thrust:           %.2f N (%.2f lbf)\n', P.f_reference_ideal_n, P.f_reference_ideal_n / C.LBF_TO_N);
+    fprintf('  Thrust:                 %.2f N (%.2f lbf), factor %.4f\n', P.f_thrust_n, P.f_thrust_n / C.LBF_TO_N, P.thrust_efficiency_ratio);
+    fprintf('  Physical Exit Velocity: %.2f m/s\n', P.v_exit_ms);
+    fprintf('  Effective Exhaust Velocity: %.2f m/s; Isp %.2f s\n', P.c_eff_reference_ms, P.i_sp_s);
+    fprintf('  Throat Diameter:        %.3f mm; expansion ratio %.5f\n', P.d_nozzle_throat_m * C.M_TO_MM, P.nozzle_expansion_ratio);
+    fprintf('  Calculated Burn:        %.3f s (cap %.1f s, grid %.3f s)\n', P.t_burn_s, P.t_burn_max_s, P.dt_burn_search_s);
+    fprintf('  Burn Constraint:        %s\n', P.burn_solution.limiting_constraint);
+    fprintf('  Required Bottle Pressure: %.1f psia (includes %.1f psi regulator margin)\n', P.p_pressurant_min_pa / C.PSI_TO_PA, P.p_regulator_margin_pa / C.PSI_TO_PA);
+    fprintf('  Feed setpoints: LOX %.1f psia, fuel %.1f psia (review injector/line-loss budget).\n', P.p_op_ox_tank_pa / C.PSI_TO_PA, P.p_op_fuel_tank_pa / C.PSI_TO_PA);
+    fprintf('  ASSUMPTIONS: ideal-gas N2; provisional cylinder/valve specifications.\n');
+    fprintf('  Non-tank length allowance: %.3f m; radial wall/clearance: %.3f / %.3f m.\n', P.l_non_tank_allowance_m, P.wall_thickness_m, P.inner_clearance_m);
+    fprintf('  Four-inch aero data is a placeholder; flight estimates are provisional.\n');
+    fprintf('  Delta-V uses effective exhaust velocity at launch; flight thrust varies with ambient pressure.\n');
 end
 if P.use_cots_tank
     if isfield(P, 'pressurant_tank_name')
@@ -105,7 +126,11 @@ fprintf('  Oxidizer Mass (LOX):          %8.2f kg\n', m_ox_kg);
 fprintf('  Fuel Mass (Jet-A):            %8.2f kg\n', m_fuel_kg);
 fprintf('  Pressurant Gas Mass (N2):     %8.2f kg\n', m_pressurant_gas_kg);
 fprintf('  ------------------------------------------\n');
-fprintf('  Total Propellant Mass:        %8.2f kg\n', m_ox_kg + m_fuel_kg + m_pressurant_gas_kg);
+if isfield(P, 'c_eff_vac_ideal_ms')
+    fprintf('  Total Propellant Mass:        %8.2f kg (LOX + fuel)\n', m_ox_kg + m_fuel_kg);
+else
+    fprintf('  Total Propellant Mass:        %8.2f kg\n', m_ox_kg + m_fuel_kg + m_pressurant_gas_kg);
+end
 fprintf('  ------------------------------------------\n');
 fprintf('  Empty LOX Tank Mass:          %8.2f kg\n', m_empty_ox_tank_kg);
 fprintf('  Empty Fuel Tank Mass:         %8.2f kg\n', m_empty_fuel_tank_kg);
@@ -143,7 +168,12 @@ fprintf('  Outer Diameter:  %8.4f m  (%8.2f in)  (%8.2f ft)\n', d_pressurant_tan
 fprintf('  Inner Diameter:  %8.4f m  (%8.2f in)  (%8.2f ft)\n', d_pressurant_tank_inner_m, d_pressurant_tank_inner_m*C.M_TO_IN, d_pressurant_tank_inner_m*C.M_TO_FT);
 fprintf('  Wall Thickness:  %8.4f m  (%8.2f mm)  (%8.3f in)\n', t_pressurant_total_m, t_pressurant_total_m*C.M_TO_MM, t_pressurant_total_m*C.M_TO_IN);
 fprintf('  Total Length:    %8.4f m  (%8.2f in)  (%8.2f ft)\n', l_pressurant_tank_total_m, l_pressurant_tank_total_m*C.M_TO_IN, l_pressurant_tank_total_m*C.M_TO_FT);
-fprintf('  Total Mass:      %8.2f kg\n\n', m_empty_pressurant_tank_kg + m_pressurant_gas_kg);
+if isfield(P, 'c_eff_vac_ideal_ms')
+    % Ullage N2 is included in vehicle mass but is not inside the bottle.
+    fprintf('  Total Bottle Mass at Launch: %8.2f kg\n\n', m_empty_pressurant_tank_kg + m_pressurant_gas_thermal_kg);
+else
+    fprintf('  Total Mass:      %8.2f kg\n\n', m_empty_pressurant_tank_kg + m_pressurant_gas_kg);
+end
 
 fprintf('--- Total Component Stackup ---\n');
 fprintf('  Total Length:    %8.4f m  (%8.2f in)  (%8.2f ft)\n\n', l_total_vehicle_m, l_total_vehicle_m*C.M_TO_IN, l_total_vehicle_m*C.M_TO_FT);
@@ -174,15 +204,15 @@ else
     active_label = 'Isothermal Model (conservative)';
 end
 
-% --- Find exact time pressure hits 1000 PSI ---
+% --- Find first sampled time below the required pressure ---
 % This is the time at which the PT can no longer maintain operating
-% pressure (1000 PSI) in the propellant tanks.
-time_to_1000_s = NaN;
+% pressure plus any specified regulator headroom.
+time_to_pressure_limit_s = NaN;
 if ~isempty(p_pt_history_pa)
-    p_op_max_pa = max(P.p_op_ox_tank_pa, P.p_op_fuel_tank_pa);   % [Pa] Max operating pressure
-    idx_1000 = find(p_pt_history_pa < p_op_max_pa, 1);            % First index below operating pressure
-    if ~isempty(idx_1000)
-        time_to_1000_s = t_history_s(idx_1000);
+    p_op_max_pa = p_required_pa;   % [Pa] Feed pressure plus any regulator margin
+    idx_pressure_limit = find(p_pt_history_pa < p_op_max_pa, 1);            % First index below operating pressure
+    if ~isempty(idx_pressure_limit)
+        time_to_pressure_limit_s = t_history_s(idx_pressure_limit);
     end
 end
 
@@ -203,9 +233,9 @@ else
 end
 
 % Print the time to minimum pressure if the pressure data exists
-if ~isnan(time_to_1000_s)
+if ~isnan(time_to_pressure_limit_s)
     fprintf('  Time to operating pressure limit: %8.2f s   (PT drops below %.0f PSI)\n', ...
-        time_to_1000_s, p_op_max_pa * C.PA_TO_PSI);
+        time_to_pressure_limit_s, p_op_max_pa * C.PA_TO_PSI);
 else
     if ~isempty(p_pt_history_pa)
         fprintf('  PT stays above operating pressure for entire burn.\n');
@@ -214,7 +244,7 @@ end
 fprintf('\n');
 
 % --- Comparison Table ---
-fprintf('  --- Model Comparison (for reference) ---\n');
+fprintf('  --- Model Comparison ---\n');
 fprintf('  %-42s %8.4f kg   %8.2f L\n', 'Isothermal (conservative baseline):', m_pressurant_gas_isothermal_kg, v_storage_isothermal_L);
 
 if P.use_thermal_model
@@ -266,10 +296,14 @@ else
     tank_type = 'Custom COPV';
 end
 
-% --- 2. Calculate Milestone Indices (1000 PSI Limit) ---
-p_op_limit_pa = max(P.p_op_ox_tank_pa, P.p_op_fuel_tank_pa);
+% --- 2. Calculate Pressure Milestone Index ---
+p_op_limit_pa = p_required_pa;
 idx_limit = find(p_pt_history_pa < p_op_limit_pa, 1);
-if isempty(idx_limit); idx_limit = length(t_history_s); end
+milestone_label = 'Pressure limit';
+if isempty(idx_limit)
+    idx_limit = length(t_history_s);
+    milestone_label = 'Burnout'; % Do not label a passing endpoint as dropout.
+end
 
 fig = figure('Name','VAPOR (Volumetric Analysis & Pressurant Output Report) - Pressurant System Thermal Analysis','NumberTitle','off', ...
        'Position',[100 100 1600 1000]);
@@ -304,7 +338,7 @@ if ~isempty(p_pt_history_pa)
     ylabel('Pressure [PSI]');
 
     % Add the operating pressure limit line on the right axis
-    p_op_max_psi = max(P.p_op_ox_tank_pa, P.p_op_fuel_tank_pa) * C.PA_TO_PSI;
+    p_op_max_psi = p_required_pa * C.PA_TO_PSI;
     yline(p_op_max_psi, 'r--', sprintf('%.0f PSI (Op. Limit)', p_op_max_psi), ...
         'LineWidth', lw, 'LabelHorizontalAlignment', 'left');
 
@@ -315,13 +349,14 @@ if ~isempty(p_pt_history_pa)
     ax = gca;
     ax.YAxis(1).Color = 'k';
     ax.YAxis(2).Color = 'k';
+    ax.YAxis(1).Exponent = 0; % Avoid exponent text overlapping the subplot title.
 
     % --- Annotation: Key pressure milestones ---
     p_start_psi = p_pt_history_pa(1) * C.PA_TO_PSI;
     p_at_limit_psi = p_pt_history_pa(idx_limit) * C.PA_TO_PSI;
     p_end_psi = p_pt_history_pa(end) * C.PA_TO_PSI;
-    annotation_str = sprintf('Start: %.0f PSI | At Op. Limit (t=%.2fs): %.0f PSI | End: %.0f PSI', ...
-        p_start_psi, t_history_s(idx_limit), p_at_limit_psi, p_end_psi);
+    annotation_str = sprintf('Start: %.0f PSI | %s (t=%.2fs): %.0f PSI | End: %.0f PSI', ...
+        p_start_psi, milestone_label, t_history_s(idx_limit), p_at_limit_psi, p_end_psi);
     text(0.5, -0.18, annotation_str, 'Units', 'normalized', ...
         'HorizontalAlignment', 'center', 'FontSize', 8);
 end
@@ -351,8 +386,8 @@ T_ox_limit_K  = T_ox_history_K(idx_limit);
 T_fuel_limit_K = T_fuel_history_K(idx_limit);
 T_ox_end_K    = T_ox_history_K(end);
 T_fuel_end_K  = T_fuel_history_K(end);
-annotation_str = sprintf('LOX: %.1fK \\rightarrow %.1fK (At Op. Limit) \\rightarrow %.1fK | Fuel: %.1fK \\rightarrow %.1fK \\rightarrow %.1fK', ...
-    T_ox_start_K, T_ox_limit_K, T_ox_end_K, T_fuel_start_K, T_fuel_limit_K, T_fuel_end_K);
+annotation_str = sprintf('LOX: %.1fK \\rightarrow %.1fK (%s) | Fuel: %.1fK \\rightarrow %.1fK', ...
+    T_ox_start_K, T_ox_limit_K, milestone_label, T_fuel_start_K, T_fuel_limit_K);
 text(0.5, -0.18, annotation_str, 'Units', 'normalized', ...
     'HorizontalAlignment', 'center', 'FontSize', 8);
 
@@ -382,8 +417,8 @@ if ~isempty(T_pt_history_K)
     T_wall_limit_K = T_wall_history_K(idx_limit);
     T_gas_end_K    = T_pt_history_K(end);
     T_wall_end_K   = T_wall_history_K(end);
-    annotation_str = sprintf('N_2: %.1fK \\rightarrow %.1fK (At Op. Limit) \\rightarrow %.1fK | Wall: %.1fK \\rightarrow %.1fK \\rightarrow %.1fK', ...
-        T_gas_start_K, T_gas_limit_K, T_gas_end_K, T_wall_start_K, T_wall_limit_K, T_wall_end_K);
+    annotation_str = sprintf('N_2: %.1fK \\rightarrow %.1fK (%s) | Wall: %.1fK \\rightarrow %.1fK', ...
+        T_gas_start_K, T_gas_limit_K, milestone_label, T_wall_start_K, T_wall_limit_K);
     text(0.5, -0.18, annotation_str, 'Units', 'normalized', ...
         'HorizontalAlignment', 'center', 'FontSize', 8);
 end
@@ -447,7 +482,7 @@ if ~isempty(m_pt_history_kg)
         plot(mdot_ox_scfm, p_PSI, '-', 'LineWidth', lw, 'Color', [0.00 0.45 0.74]); 
         plot(mdot_fuel_scfm, p_PSI, '-', 'LineWidth', lw, 'Color', [0.85 0.33 0.10]);
         
-        p_op_max_psi = max(P.p_op_ox_tank_pa, P.p_op_fuel_tank_pa) * C.PA_TO_PSI;
+        p_op_max_psi = p_required_pa * C.PA_TO_PSI;
         yline(p_op_max_psi, 'r--', sprintf('%.0f PSI (Op. Limit)', p_op_max_psi), ...
             'LineWidth', lw, 'LabelHorizontalAlignment', 'left');
             
@@ -478,7 +513,7 @@ end
 
 header_text = {
     '\bfVAPOR (Volumetric Analysis & Pressurant Output Report) — Pressurant System Thermal Analysis', ...
-    sprintf('\\rmVehicle: %s | Outer Diameter: %.2f in | Burn Time: %.1f s', P.vehicle_name, P.d_tank_outer_m * C.M_TO_IN, P.t_burn_s), ...
+    sprintf('\\rmVehicle: %s | Tank Outer Diameter: %.2f in | Burn Time: %.2f s', P.vehicle_name, P.d_tank_outer_m * C.M_TO_IN, P.t_burn_s), ...
     sprintf('Pressurant Tank: %s with volume %.2f L', tank_type, v_pressurant_tank_m3*1000)
 };
 sgtitle(header_text, 'FontSize', 12);

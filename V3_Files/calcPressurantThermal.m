@@ -104,6 +104,13 @@ cv_n2_jkgk  = P.cv_n2_jkgk;                                        % [J/(kg*K)] 
 dt_s    = P.dt_thermal_s;                % [s]     Timestep
 N_steps = round(P.t_burn_s / dt_s);     % [steps] Number of timesteps
 t_history_s = (0:N_steps) * dt_s;        % [s]     Time array (0 to burn time)
+if isfield(P, 'solve_burn_time') && P.solve_burn_time
+    % Trial burns may not divide evenly by dt. End exactly at burnout and
+    % use a timestep no larger than requested. Preserve legacy timing.
+    N_steps = max(1, ceil(P.t_burn_s / P.dt_thermal_s));
+    dt_s = P.t_burn_s / N_steps;          % [s]
+    t_history_s = (0:N_steps) * dt_s;     % [s]
+end
 
 % --- LOX Tank Geometry ---
 p_ox_pa          = P.p_op_ox_tank_pa;        % [Pa]     LOX tank operating pressure
@@ -340,6 +347,14 @@ if P.use_blowdown_model
         % ================================================================
         for i = 1:N_steps
 
+            if isfield(P, 'p_pressurant_min_pa') && ...
+                    m_pt_kg * R_s_jkgk * T_pt_K / V_pt_m3 < P.p_pressurant_min_pa
+                % Reject this burn instead of simulating regulated feed
+                % after the bottle can no longer supply the setpoint.
+                error('FlightVehicle:PressureDropout', ...
+                    'Pressurant pressure including regulator margin');
+            end
+
             % --- Step 1: Inlet temperature = PT gas temperature ---
             T_inlet_K = T_pt_K;                                                     % [K]
 
@@ -405,6 +420,10 @@ if P.use_blowdown_model
 
             % Total mass leaving PT this timestep
             dm_out_kg    = dm_in_ox_kg + dm_in_fuel_kg;                             % [kg]
+            if isfield(P, 'p_pressurant_min_pa') && ...
+                    (~isfinite(dm_out_kg) || dm_out_kg >= m_pt_kg)
+                error('FlightVehicle:PressureDropout', 'Pressurant gas depletion');
+            end
             mdot_out_kgs = dm_out_kg / dt_s;                                        % [kg/s]
 
             % --- Runge-Kutta 4th Order Integration for PT State ---
@@ -502,6 +521,7 @@ if P.use_blowdown_model
     mass_error_kg       = abs(m_total_n2_final_kg - m_total_n2_initial_kg);        % [kg]
     mass_error_pct      = mass_error_kg / m_total_n2_initial_kg * 100;             % [%]
 
+    if ~isfield(P, 'quiet_thermal_checks') || ~P.quiet_thermal_checks
     fprintf('\n');
     fprintf('  --- V2 Blowdown Verification Checks ---\n');
     fprintf('  [CHECK] Mass conservation error: %.2e kg (%.6f%%)\n', mass_error_kg, mass_error_pct);
@@ -544,6 +564,7 @@ if P.use_blowdown_model
     end
 
     fprintf('  --- End V2 Checks ---\n\n');
+    end % optional diagnostic printing (silent during burn search)
 
 else
     % --- Blowdown model disabled — use V1 results as primary output ---

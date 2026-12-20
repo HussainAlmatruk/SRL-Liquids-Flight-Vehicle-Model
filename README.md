@@ -1,201 +1,84 @@
-# SRL Liquid Flight Vehicle Tank Sizing Model
+# VAPOR v4
 
-**Authors:** Hussain Almatruk, Jonathan Forte
+**CU Sounding Rocket Lab · Liquids Flight Vehicle Model**
 
-**Current model:** Version 3 MATLAB model
+Hussain Almatruk and Jonathan Forte
 
-This repository contains the MATLAB sizing and analysis model for the SRL
-Liquid Flight Vehicle tank stack. Scorpion is the primary configuration:
-an eight-inch vehicle with a 400-psia chamber and 650-psia propellant tanks.
-The heritage Taipan configuration uses the same main run sequence.
+VAPOR estimates the longest burn the Scorpion engine can sustain on Rattler within the modeled vehicle limits. It sizes the LOX and Jet-A tanks, tracks nitrogen use and tank pressures, and checks liftoff thrust-to-weight ratio and stack length. It also estimates vehicle mass and vertical flight performance.
 
-## Purpose
+[What changed since v3](CHANGELOG.md) · [Scorpion inputs](Vehicles/Scorpion.m) · [Model calculations](model/runCase.m)
 
-The model estimates propellant loads, tank volumes and geometry, pressurant
-requirements, vehicle mass, and first-pass flight performance from a controlled
-set of vehicle inputs. It supports early design trades and makes the design
-assumptions visible to the team.
+## Run your first case
 
-Results are engineering estimates that depend on the vehicle inputs, material
-assumptions, vendor data, and simplified thermal and flight models.
-
-## Design Philosophy
-
-Keep editable assumptions in `Vehicles/` and equations in `V3_Files/`. Use
-units in variable names, explicit unit conversions, and comments explaining
-the physical purpose of each calculation.
-
-Scorpion uses engine mass flow, mixture ratio, and CEA performance values to
-derive thrust and reference specific impulse. Its burn duration is the longest
-feasible point on a search grid, subject to the thermal cap, pressurant pressure,
-tank fit, stack length, and minimum liftoff thrust-to-weight ratio. Taipan uses
-its prescribed thrust, specific impulse, and burn duration.
-
-## Repository Structure
-
-```text
-.
-|-- LiquidFlightVehicle.m        # Main script / run order
-|-- UI/                          # Optional interactive MATLAB interface
-|-- Vehicles/                    # Vehicle-specific inputs
-|   |-- Scorpion.m
-|   `-- Taipan.m
-|-- V3_Files/                    # Calculation, plotting, and output functions
-|-- Extra_Function/              # Optional trade studies and numerical checks
-|-- Outputs/                     # Generated Excel sheets and figures
-|-- Archive/                     # Older entry points, model versions, and templates
-`-- 4in_RASAero_CD_data.CSV       # Aerodynamic lookup data
-```
-
-## Main Files
-
-| File | Role |
-| --- | --- |
-| `LiquidFlightVehicle.m` | Selects the vehicle and calls each calculation and output stage. |
-| `Vehicles/Scorpion.m`, `Vehicles/Taipan.m` | Hold editable vehicle assumptions and design limits. |
-| `V3_Files/getConstants.m` | Defines physical constants and unit conversions. |
-| `V3_Files/getInputs.m` | Loads the selected inputs and derives reference engine performance. |
-| `V3_Files/solveBurnTime.m` | Tries Scorpion burn durations from the thermal cap downward, sizing and checking each candidate. |
-| `V3_Files/calcMassAndSizing.m` | Calculates propellant loads, tank dimensions, pressurant requirements, mass, length, and reference performance. |
-| `V3_Files/calcPressurantThermal.m` | Models nitrogen entering the propellant tanks and cooling/depletion of the pressurant bottle. |
-| `V3_Files/runFlightSimulation.m` | Integrates a one-dimensional flight using thrust, gravity, atmospheric density, and drag. |
-| `V3_Files/displayResults.m`, `plotVehicleStackup.m`, `writeResults.m` | Print results, plot tank geometry and thermal histories, and write the workbook. |
-
-The run sequence is inputs, burn selection, final sizing, flight, and outputs.
-Burn selection calls the sizing and thermal calculations for each trial; the
-main script then sizes the selected burn once for flight and reporting.
-
-## How To Run
-
-1. Open MATLAB with Aerospace Toolbox available.
-2. Open `LiquidFlightVehicle.m` from the repository root.
-3. Select the configuration near the top of the script:
-
-   ```matlab
-   vehicle_name = 'Scorpion'; % Or 'Taipan'
-   ```
-
-4. Edit assumptions in the matching file under `Vehicles/`.
-5. Run `LiquidFlightVehicle.m`.
-6. Review the command-window results, generated workbook, and plots in `Outputs/`.
-
-The main script resolves paths from its own location. Set `P.writedata` in the
-vehicle input file to control workbook writing.
-
-For the VAPOR interface (Volumetric Analysis & Pressurant Output Report), run:
+In MATLAB, set the current folder to the one containing `LiquidFlightVehicleUI.m`. In the Command Window, run
 
 ```matlab
-addpath('UI');
-LiquidFlightVehicleUI;
+LiquidFlightVehicleUI
 ```
 
-The UI provides expandable input sections, selectable graphs and tanks,
-metric/imperial readouts, and case and result exports. It uses the shared
-calculations and leaves the script workflow available. See
-[UI instructions](UI/README.md) for controls and scope.
+1. Choose **Scorpion** for the Rattler design or **Sandbox** for a simplified comparison with ideal-gas nitrogen and a perfect regulator.
+2. Click **Run model**. In **Overview**, read the **Design burn** and the constraint that set it. Open **Checks** for warnings and assumptions that still need data.
+3. Search for an input by label or variable name. Select its row to see what it controls. After an edit, the checks say **Pending** and the plots still show the last completed run. Click **Run model** again to refresh them.
 
-## Scorpion Inputs and Layout
+VAPOR uses base MATLAB. The UI targets R2020b or newer. We tested v4 in R2025b. The repository includes the nitrogen property table, so you can run the model without Python or Aerospace Toolbox.
 
-Edit the engine, propellant, tank, thermal, and geometry inputs in
-`Vehicles/Scorpion.m`. All gas-law pressures are absolute: the propellant tank
-setpoints are 650 psia, while the nitrogen cylinder's 4500-psig service pressure
-is converted to absolute pressure using the fill-site ambient pressure.
+## Compare the UI and script
 
-The tanks are ordered LOX at the bottom, Jet-A in the middle, and nitrogen at
-the top. The two intertank gaps are included in the stack length, burn-duration
-length constraint, and stack plot. Other vehicle sections are defined for
-future layout work and are not yet included in calculations or plots.
+For a command-window report, figures and a workbook, run the script from the same folder. Save your work first. The script clears the workspace and closes figures.
 
-| Input | Length | Use |
-| --- | --- | --- |
-| `gap_lox_fuel_m` | 6 in | LOX-to-Jet-A gap; included in tank stack |
-| `gap_fuel_pres_m` | 12 in | Jet-A-to-nitrogen gap; included in tank stack |
-| `l_engine_m` | 13 in | Engine at the bottom; reserved for future use |
-| `gap_engine_lox_m` | 10 in | Engine-bay space below LOX; reserved for future use |
-| `l_avionics_bay_m` | 12 in | Above nitrogen; reserved for future use |
-| `l_recovery_bay_m` | 6 in | Above avionics; reserved for future use |
-| `l_nose_cone_m` | 30 in | Above recovery; reserved for future use |
-
-These values are entered in inches and converted using `C.IN_TO_M`.
-`l_non_tank_allowance_m` is a separate length allowance, currently zero, so the
-length constraint covers the tanks and their two intertank gaps.
-
-## Engine Performance and Burn Duration
-
-Scorpion uses the supplied CEA operating point at 400 psia and O/F 2.3.
-Reference thrust is calculated from mass flow, vacuum effective exhaust
-velocity, exit area, and ambient pressure:
-
-```text
-ideal_thrust = mass_flow * vacuum_effective_velocity - ambient_pressure * exit_area
-sizing_thrust = thrust_efficiency_ratio * ideal_thrust
-Isp = sizing_thrust / (mass_flow * standard_gravity)
+```matlab
+LiquidFlightVehicle
 ```
 
-The provisional thrust multiplier is `0.93^2`. Effective exhaust velocity and
-Isp carry the same information, differing by standard gravity; physical exit
-velocity alone excludes pressure thrust. The flight calculation varies thrust
-with ambient pressure while retaining fixed engine mass flow and CEA inputs.
+**Check the pre-press source before comparing results.** The two launchers use the same solver, but they start with different sources of nitrogen for pressurizing the tanks before ignition.
 
-The burn search starts at `t_burn_max_s` (20 s) and steps downward by
-`dt_burn_search_s` (0.05 s). Each candidate resizes the tanks and checks geometry,
-pressurant pressure throughout the burn, stack length, and liftoff TWR. The
-first passing point is the longest feasible burn on that grid. The result
-also identifies why the immediately longer candidate failed.
+| Scorpion run | Pre-press source | Design burn with v4 defaults |
+| --- | --- | ---: |
+| New UI case or **Reset inputs** | Flight bottle | 9.85 s |
+| Script using the vehicle file | Ground panel | 10.31 s |
 
-## Generated Outputs
+To reproduce the script result in the UI, start a fresh Scorpion case, set **Pre-press gas from** to **ground** and click **Run model**. Check **Overview → Summary** to see which source a completed run used. A saved case restores its selected source.
 
-The model generates vehicle-specific files in `Outputs/`:
+## Read the results
 
-- `<Vehicle>_Outputs.xlsx`
-- `<Vehicle>_Vehicle_Stackup.png`
-- `<Vehicle>_Pressurant_Thermal_Analysis.png`
+- **Overview** shows liftoff, dry hardware and burnout masses separately. The counted stack excludes the nose cone in the Scorpion preset. The overall length includes it. A limit can come from the next longer trial even when the selected burn passes every check.
+- **Pressurization** shows bottle and tank pressures, regulator droop, flow, temperatures and nitrogen use. The UI displays absolute pressures in psia and pressure differences in psi. Bottle pressure uses fill-site ambient as its reference. Tank and regulator pressures use launch-site ambient.
+- **Vehicle** lets you select a tank in the drawing to inspect its dimensions and mass. **Flight** shows altitude, velocity, acceleration, dynamic pressure and Mach.
+- **Mass** records component measurements and center-of-gravity stations from the engine exit toward the nose. Leave unknown measurements blank. The inventory stays separate from the simulation. Use **Vehicle mass → Added dry mass** to study extra hardware.
+- **Sensitivity** shows the inputs from the completed design. **Run cap-sized study** sizes the tanks for the search cap and reports time to the first modeled limit or the cap. Compare those charts with their own baseline. The **Overview** burn comes from the full sizing search.
+- **Data & log** contains the input values, time histories, placeholder list and run messages.
 
-The Scorpion workbook includes an `Engine and Burn Sizing` sheet with engine
-assumptions, selected duration, and limiting constraint. Running the model
-replaces the corresponding generated files. Numeric workbook sheets and PNGs
-work on macOS; embedding pictures through Excel COM requires Windows.
+Use the checkboxes to hide plots and drag the dividers to resize panes. Open a chart from the **Plots** menu to keep it visible while you run another case. The separate window keeps the original data.
 
-## Development Workflow
+## Save or share a run
 
-1. Pull before starting work.
-2. Keep changes focused and edit assumptions in the vehicle input files.
-3. Run the affected vehicle configuration and review warnings and outputs.
-4. After changing equations or numerical logic, run the optional checks:
+| What you need | How to get it |
+| --- | --- |
+| An editable case for a teammate | **Save case** writes the vehicle, inputs and Mass inventory to a MAT file. Use **Load case**, then **Run model**. Save before switching vehicles to keep your input edits. |
+| Results from the current run | **Export results** writes a workbook, a MATLAB result file or a PNG of the window. Use **Save case** separately to keep the inventory. |
+| A repeatable script run | Set `vehicle_name` and `overrides` in [LiquidFlightVehicle.m](LiquidFlightVehicle.m). The script replaces matching files in `Outputs/` when `P.writedata` is true. Git ignores generated results. |
 
-   ```matlab
-   addpath('Extra_Function');
-   runModelChecks;
-   ```
+**Updating from v3?** Keep a copy of any edited outputs before pulling. Recreate older cases using the [v4 migration notes](CHANGELOG.md#updating-from-v3).
 
-5. Review the diff and commit only the intended source and generated files.
+## Model assumptions
 
-The checks cover physical balances, burn constraints, and timestep sensitivity.
-They run separately from the main model and do not write workbooks or plots.
-Use `Extra_Function/` for studies and helper analyses outside the main run path.
+Use these estimates for preliminary design comparisons. Passing the software checks does not establish flight readiness.
 
-## Assumptions and Model Limits
+The model prescribes engine flow and uses fixed feed losses. It represents the gas above each liquid with one temperature and estimates heat transfer. The regulator model fits droop below the chart's 10% limit. The flight estimate uses four-inch drag data for the eight-inch vehicle and omits wind, tilt and recovery. Review **Data & log → Placeholder inputs** before quoting results.
 
-- The 20-second burn cap is imposed, not predicted from engine temperature.
-- Regulator headroom is an editable differential pressure, currently zero.
-- Airframe wall thickness and radial clearance are zero placeholders.
-- The selected Scott 60-minute cylinder uses provisional 804723-01 assembly
-  data: 550 in³ internal volume, 12.7 lb empty with valve, 24.6-in length,
-  and 6.9-in outer diameter. Confirm the actual cylinder and valve combination.
-- The nitrogen model uses ideal-gas, constant-property assumptions and
-  approximate wall/valve thermal properties. It does not resolve regulator
-  flow capacity or high-pressure nitrogen nonideality.
-- Material allowables, joints, miscellaneous/plumbing mass, and construction
-  assumptions require review against the hardware design.
-- Four-inch RASAero coefficients are applied to the eight-inch reference area
-  as a placeholder. Flight estimates require matching aerodynamic data.
-- Changes to chamber pressure, mixture ratio, or nozzle expansion require
-  corresponding CEA performance data.
+## Work on the model
 
-## References
+- Change shared defaults in [Scorpion.m](Vehicles/Scorpion.m). [Sandbox.m](Vehicles/Sandbox.m) starts from those values. Keep calculated quantities in [deriveInputs.m](model/deriveInputs.m).
+- Follow the calculation in [runCase.m](model/runCase.m). [Regulators/](Regulators/) holds the regulator data. [output/](output/) contains the report, plots and workbook code.
+- You can also run the script in GNU Octave. It writes a CSV file for each worksheet. The interactive UI requires MATLAB.
+- To rebuild the supplied nitrogen table, use [make_nitrogen_table.py](tools/make_nitrogen_table.py) with Python, CoolProp, NumPy and SciPy.
 
-- [Phase 1 reference](https://www.overleaf.com/read/jwzdsjwwgnff#6aaf7d)
-- [Scorpion 400 psi engine calculations](https://docs.google.com/document/d/1X1Ep27Vtz4pJnIM1qgoESLY9VJB0ut85Zi6R2LwFUXU/edit)
-- [Selected SCBA Sales cylinder](https://www.scbasalesco.com/product/scott-60-min-4500-psi-carbon-fiber-cylinder-reconditioned/)
-- [3M Scott cylinder brochure, page 4](https://multimedia.3m.com/mws/media/1575860O/3m-scott-cylinders-brochure.pdf)
-- [NASA specific impulse](https://www.grc.nasa.gov/WWW/k-12/airplane/specimp.html)
+Run the checks from the repository folder in MATLAB. The dashboard and input tests open UI windows.
+
+```matlab
+addpath('tests')
+runModelTests
+runViewTests
+runDashboardTests
+runInputEditTests
+```

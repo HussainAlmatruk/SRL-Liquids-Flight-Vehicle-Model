@@ -32,7 +32,8 @@
 
 # Ignore user-specific files
 *.mat
-!/data/*.mat  # Example: Don't ignore .mat files in a 'data' folder
+# The nitrogen property table is source data and must be committed.
+!/data/*.mat
 *.m~
 *.slx~
 *.mdl~
@@ -45,3 +46,8 @@
 
 # Ignore MATLAB session files
 Matlab.mat
+
+# Generated results (re-run the model to make them)
+/Outputs/*
+!/Outputs/.gitkeep
+__pycache__/

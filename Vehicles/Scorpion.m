@@ -2,275 +2,259 @@ function P = Scorpion(C)
 %{
 ---------------------------------------------------------------------------
 Scorpion
-  Returns a struct containing all vehicle design inputs and parameters.
-  This is the PRIMARY FILE TO EDIT when running trade studies or updating
-  design values. Physical constants and unit conversions are not defined
-  here — they live in getConstants.m and are passed in as the struct C.
+  Returns a struct containing all vehicle design inputs for the Rattler
+  vehicle with the Scorpion (400 psia) engine. This is the PRIMARY FILE TO
+  EDIT when running trade studies or updating design values.
 
-  To use a value from this struct in a calculation:
-      P.f_thrust_n, P.i_sp_s, P.d_tank_outer_m, etc.
+  RULES FOR THIS FILE
+    - Only typed inputs live here. Anything calculated from these inputs
+      (absolute pressures, engine thrust, bottle surface area, required
+      tank pressures, ...) is calculated in model/deriveInputs.m, so the
+      script and the UI can never disagree about a derived value.
+    - Every input has units in its name and a comment with its source.
+    - Inputs that are guesses or placeholders are also listed in
+      P.placeholder_inputs at the bottom; the model prints that list at
+      the start of every run so they cannot be forgotten.
 
 Input:
-  C - [struct] Constants struct from getConstants(), needed for unit
-               conversions within input definitions (e.g. lbf to N)
+  C - [struct] Constants from getConstants(), used for unit conversions
 
 Output:
-  P - [struct] Struct containing all vehicle and design input parameters
+  P - [struct] All vehicle and design input parameters
 ---------------------------------------------------------------------------
 %}
 
-% --- 1.1 Engine & Performance ---
+P.vehicle_title = 'Rattler / Scorpion 400 psia';
+
+%% --- 1. Engine & Performance ---
 % Source: "Scorpion 400 psi Engine", accessed 2026-10-12.
 % https://docs.google.com/document/d/1X1Ep27Vtz4pJnIM1qgoESLY9VJB0ut85Zi6R2LwFUXU/edit
 % CEA values below are IDEAL results at this operating point. If chamber
 % pressure, mixture ratio, or nozzle geometry changes, rerun CEA first.
-% Thrust and Isp are calculated in getInputs.m, not entered here.
-P.p_chamber_pa          = 400 * C.PSI_TO_PA; % [Pa absolute] Chamber pressure
-P.m_dot_total_kgs       = 2.129;             % [kg/s] Total LOX + Jet-A flow
-P.o_f_ratio             = 2.3;               % [unitless] Oxidizer/fuel mass ratio
-P.d_nozzle_exit_m       = 92 * C.MM_TO_M;     % [m] Internal nozzle exit diameter
-P.c_star_ms             = 1788.0;            % [m/s] CEA characteristic velocity
-P.v_exit_ms             = 2645.6;            % [m/s] CEA physical exit velocity
-P.p_exit_pa             = 1.0089 * C.BAR_TO_PA; % [Pa absolute] CEA exit pressure
-P.c_eff_vac_ideal_ms    = 2960.6;            % [m/s] CEA vacuum effective velocity
-P.p_ambient_reference_pa = 84321;            % [Pa absolute] Reference launch ambient
-P.thrust_efficiency_ratio = 0.93^2;          % [unitless] PROVISIONAL two 7% losses
-% The allowance scales NET thrust, matching the document's final example.
-% It is not measured efficiency. Set to 1 for the ideal CEA case.
-P.cea_chamber_pressure_pa = 400 * C.PSI_TO_PA; % [Pa absolute] CEA source condition
-P.cea_o_f_ratio           = 2.3;              % [unitless] CEA source condition
-P.cea_expansion_ratio     = 4.81616475;        % [unitless] CEA source condition
+% Thrust and Isp are calculated in deriveEnginePerformance.m, not entered here.
+P.p_chamber_pa          = 400 * C.PSI_TO_PA;     % [Pa absolute] Chamber pressure
+P.m_dot_total_kgs       = 2.129;                 % [kg/s] Total LOX + Jet-A flow (constant during the burn)
+P.o_f_ratio             = 2.3;                   % [unitless] Oxidizer/fuel mass ratio
+P.d_nozzle_exit_m       = 92 * C.MM_TO_M;        % [m] Internal nozzle exit diameter
+P.c_star_ms             = 1788.0;                % [m/s] CEA characteristic velocity
+P.v_exit_ms             = 2645.6;                % [m/s] CEA physical exit velocity
+P.p_exit_pa             = 1.0089 * C.BAR_TO_PA;  % [Pa absolute] CEA exit pressure
+P.c_eff_vac_ideal_ms    = 2960.6;                % [m/s] CEA vacuum effective velocity
+P.thrust_efficiency_ratio = 0.93^2;              % [unitless] PROVISIONAL two 7% losses (propulsion lead)
+% The allowance scales NET thrust, matching the engine document's final
+% example. It is not measured efficiency. Set to 1 for the ideal CEA case.
+P.cea_chamber_pressure_pa = 400 * C.PSI_TO_PA;   % [Pa absolute] CEA source condition
+P.cea_o_f_ratio           = 2.3;                 % [unitless] CEA source condition
+P.cea_expansion_ratio     = 4.81616475;          % [unitless] CEA source condition
+P.enforce_cea_match       = true;                % [logical] Stop if the engine point no longer matches the CEA inputs
 
-% Burn time is a RESULT: the longest feasible point on a descending grid.
-% Tanks are resized for every candidate. No apogee target is imposed.
-P.solve_burn_time       = true;  % [logical] Solve before final sizing/flight
-P.t_burn_max_s          = 20;    % [s] Thermal duration cap (not a thermal prediction)
-P.dt_burn_search_s      = 0.05;  % [s] Burn-duration search resolution
-P.t_burn_s             = NaN;   % [s] Filled by solveBurnTime; never use unresolved
-P.p_regulator_margin_pa = 0;     % [Pa differential] TODO: specify regulator headroom
-% Zero headroom gives the ideal pressure limit only. Review actual regulator
-% data before treating the duration as an achievable hardware operating point.
+% Launch-site ambient pressure. Used for liftoff thrust, TWR, the start of
+% the flight simulation, and to turn gauge pressures (psig) into absolute.
+% Source: team Assumptions sheet item 41 (FAR, ~2,000 ft, 94.1 kPa).
+P.p_ambient_launch_pa   = 94100;                 % [Pa absolute] FAR launch site
 
-% --- 1.2 Propellants & Pressurant ---
-P.ox_density_kgm3             = 1141;          % [kg/m^3]  Density of Liquid Oxygen
-P.fuel_density_kgm3           = 820;           % [kg/m^3]  Density of Jet-A
-P.pressurant_molar_mass_kgmol = 0.0280134;     % [kg/mol]  Molar mass of Nitrogen (N2)
-P.residual_fraction           = 0.0;           % %%% TEMPORARY VALUE %%% [~] Percentage of fuel left over in tank after burnout
+%% --- 2. Burn Duration ---
+% Burn time is a RESULT: the longest burn that satisfies every limit
+% (pressurant supply, liftoff TWR, stack length). See solveBurnTime.m.
+P.solve_burn_time        = true;   % [logical] true - solve the burn, false - use P.t_burn_s as typed
+P.t_burn_max_s           = 20;     % [s] Upper end of the search (not a physical limit). Results that
+                                   %     reach it are flagged. It also sets the length of the
+                                   %     "run past the limit" what-if plot.
+P.burn_time_tolerance_s  = 0.02;   % [s] The burn search stops when the answer is known to this resolution
+P.t_burn_s               = NaN;    % [s] Filled by solveBurnTime (or typed when solve_burn_time = false)
+P.run_past_limit_for_plots = true; % [logical] Also simulate tanks sized for t_burn_max_s with the
+                                   %     limits switched off, to show what happens past the limit
 
-% 400 psia chamber pressure alone does not determine either tank pressure.
-P.p_op_ox_tank_pa         = 650 * C.PSI_TO_PA; % [Pa absolute] TODO: review feed budget
-P.p_op_fuel_tank_pa       = 650 * C.PSI_TO_PA; % [Pa absolute] TODO: review feed budget
-P.p_fill_ambient_pa      = 101325;              % [Pa absolute] Fill-site assumption
-P.p_storage_gauge_pa     = 4500 * C.PSI_TO_PA;  % [Pa gauge] SCOTT service rating
-P.p_storage_pressurant_pa = P.p_storage_gauge_pa + P.p_fill_ambient_pa; % [Pa absolute]
-P.ox_temp_k               = 90.19; % [K] Source document LOX inlet temperature
-P.fuel_temp_k             = 293;   % [K] Source document Jet-A inlet temperature
+%% --- 3. Feed Pressure Budget (required tank pressure) ---
+% Required tank pressure = chamber + injector drop x uncertainty + feed losses + margin.
+% Calculated in feedPressureBudget.m.
+P.dp_injector_ox_pa      = 80 * C.PSI_TO_PA;  % [Pa] LOX injector drop
+P.dp_injector_fuel_pa    = 82 * C.PSI_TO_PA;  % [Pa] Jet-A injector drop (pintle as drawn, engine report)
+P.injector_dp_uncertainty_factor = (1/0.9)^2; % [unitless] Injector flowing 10% worse than designed (Cd 10% low)
+                                              %            needs (1/0.9)^2 = 1.235x the drop at the same flow
+P.dp_feed_ox_pa          = 14 * C.PSI_TO_PA;  % [Pa] LOX line, valve and fitting losses (estimated route)
+P.dp_feed_fuel_pa        = 31 * C.PSI_TO_PA;  % [Pa] Jet-A line, valve and fitting losses (estimated route)
+P.dp_tank_margin_pa      = 14 * C.PSI_TO_PA;  % [Pa] Margin for line-model and sensor error
+P.p_meop_gauge_pa        = 640 * C.PSI_TO_PA; % [Pa gauge] Tank MEOP used in the calculated wall thickness
 
-% Pressurant fill temperature — the temperature at which the tank is
-% filled and stored pre-launch.  Used to compute how much gas mass
-% fits in the storage tank and for the required storage volume check.
+%% --- 4. Pressurant Regulator ---
+% Regulator data (flow chart, droop law, supply pressure effect) lives in
+% Regulators/<regulator_name>.m. To try another regulator, add a file there
+% and change the name below; nothing else changes.
+P.regulator_name     = 'AE873D';          % [text] File in Regulators/
+P.regulator_model    = 'chart';           % [text] 'chart' - use the flow chart; 'ideal' - perfect regulator
+P.p_regulator_lockup_gauge_pa = 594 * C.PSI_TO_PA; % [Pa gauge] Zero-flow outlet setting at the launch site
+P.dp_check_valve_pa  = 2 * C.PSI_TO_PA;   % [Pa] Branch check-valve drop at flow
+P.p_regulator_margin_pa = 0;              % [Pa] 'ideal' model only: extra bottle pressure required
+                                          %      above the outlet before the burn is stopped
 
-P.pressurant_fill_temp_k  = 294;                   % [K] Temperature of pressurant gas at time of filling (always ambient)
+%% --- 5. Propellants & Pressurant ---
+P.ox_density_kgm3       = 1141;   % [kg/m^3] Liquid oxygen at ~90 K, 1 atm
+P.fuel_density_kgm3     = 820;    % [kg/m^3] Jet-A (spec range 775-840)
+P.ox_temp_k             = 90.19;  % [K] LOX temperature (engine document inlet temperature)
+P.fuel_temp_k           = 293;    % [K] Jet-A temperature (engine document inlet temperature)
+P.residual_fraction     = 0.0;    % [unitless] Fraction of each load left in the tank at burnout (PLACEHOLDER)
 
-% Standard conditions for gas flow calculations (SCFM)
-P.standard_temperature_k  = 20 + C.C_TO_K_OFFSET;  % [K] Standard temperature for volumetric flow (20 C)
-P.standard_pressure_pa    = 101325;                % [Pa] Standard pressure for volumetric flow (1 atm)
+P.gas_model             = 'real'; % [text] 'real' - NIST nitrogen table; 'ideal' - ideal gas (old V3 physics)
+P.pressurant_molar_mass_kgmol = 0.0280134; % [kg/mol] Nitrogen (ideal-gas model and SCFM only)
+P.cp_n2_jkgk            = 1040;   % [J/(kg*K)] Nitrogen cp, ideal-gas model only (cv = cp - R)
 
-% Legacy alias — kept so that any old code referencing
-% P.pressurant_temp_k still works.  Points to the fill temperature.
-P.pressurant_temp_k       = P.pressurant_fill_temp_k; % [K] Alias for backwards compatibility
+P.p_fill_ambient_pa     = 101325;            % [Pa absolute] Ambient where the bottle gauge pressure is read
+P.p_storage_gauge_pa    = 4500 * C.PSI_TO_PA;% [Pa gauge] Bottle fill pressure (Scott service rating)
+P.pressurant_fill_temp_k = 294;              % [K] Bottle gas temperature at launch (settled after fill)
 
-% --- 1.3 Tank Construction Properties ---
-P.prescribe_t = 0;      % [unitless] 1 - Prescribe tank thicknesses, 0 - calculate optimal tank thickness
+% Standard conditions for SCFM (the regulator chart's flow unit)
+P.standard_temperature_k = 20 + C.C_TO_K_OFFSET; % [K] 20 C
+P.standard_pressure_pa   = 101325;               % [Pa] 1 atm
 
-% Prescribed wall thicknesses — only applied inside calcMassAndSizing if prescribe_t = 1
-P.t_cyl_ox_prescribed_m     = 0.120*2.54/100;  % [m] LOX tank cylinder thickness
-P.t_cyl_fuel_prescribed_m   = 0.120*2.54/100;  % [m] Fuel tank cylinder thickness
-P.t_pressurant_prescribed_m = 0.337*2.54/100;  % [m] Pressurant tank wall thickness
+%% --- 6. Pre-Press and Start of Burn ---
+% Before ignition both ullages are pressurized to the regulator lock-up
+% pressure. The gas that does this either comes from the ground panel
+% ('ground') or from the flight
+% bottle ('bottle'). With 'bottle' that gas is taken out of the bottle
+% before the burn starts. Either way it stays onboard and counts in mass.
+P.prepress_source          = 'ground'; % [text] 'ground' or 'bottle'
+P.T_ullage_start_ox_k      = 180;      % [K] Mean LOX-ullage gas temperature at ignition (assumed)
+P.T_ullage_start_fuel_k    = 293;      % [K] Mean Jet-A-ullage gas temperature at ignition
+P.T_wall_ullage_start_ox_k = 150;      % [K] LOX tank wall above the liquid at ignition (assumed)
+P.T_wall_ullage_start_fuel_k = 293;    % [K] Jet-A tank wall above the liquid at ignition
 
-% --- 1.3b COTS Pressurant Tank ---
-% Toggle between a purchased off-the-shelf pressure vessel (true) and the
-% calculated composite overwrapped pressure vessel / COPV math (false).
-% When use_cots_tank = true, the COPV material properties in Section 1.4
-% are ignored and the specs below are used instead.
-%
+%% --- 7. Ullage Heat and Mass Transfer ---
+% The nominal coefficients are estimates. P.sensitivity_inputs gives the comparison values.
+P.include_tank_wall_heat     = true;  % [logical] Heat exchange between ullage gas and exposed tank wall
+P.n_wall_bands               = 20;    % [count] Axial wall bands per tank (each exposed as the level drops)
+P.h_ullage_wall_ox_wm2k      = 150;   % [W/(m^2*K)] LOX ullage gas <-> exposed wall
+P.h_ullage_surface_ox_wm2k   = 25;    % [W/(m^2*K)] LOX ullage gas <-> liquid surface (warm gas over cold
+                                      %             liquid is stably layered, so this is low)
+P.h_ullage_wall_fuel_wm2k    = 50;    % [W/(m^2*K)] Jet-A ullage gas <-> exposed wall
+P.h_ullage_surface_fuel_wm2k = 25;    % [W/(m^2*K)] Jet-A ullage gas <-> liquid surface
+P.lox_gas_dissolution_fraction = 0.10;% [fraction] Extra gas lost into the LOX (dissolution/condensation)
+                                      %            as a fraction of the gas delivered. Literature source: NASA TM X-53165.
+
+% Nitrogen bottle wall (lumped: one wall temperature)
+P.h_wall_pressurant_wm2k = 50;    % [W/(m^2*K)] Bottle gas <-> bottle wall
+P.c_wall_pressurant_jkgk = 896;   % [J/(kg*K)] Bottle wall specific heat (aluminum, room temperature)
+P.dt_thermal_s           = 0.05;  % [s] Pressurization timestep. Going to 0.02 s moves the gas-limited
+                                  %     burn by ~0.03 s (see tests/runModelTests.m) and is 2.5x slower
+
+%% --- 8. Sensitivity Study (optional, see runSensitivity.m) ---
+P.run_sensitivity = false;   % [logical] Script only: run the study after the main case
+% One row per uncertain input: {field name, low value, high value}.
+% Each value is run on its own with everything else at nominal.
+P.sensitivity_inputs = { ...
+    'h_ullage_wall_ox_wm2k',        50,   400;   % Natural-convection estimate range 125-420
+    'h_ullage_surface_ox_wm2k',      5,   100;
+    'T_ullage_start_ox_k',         150,   250;
+    'lox_gas_dissolution_fraction', 0,    0.20;  % 0.20 = pessimistic case
+    'h_wall_pressurant_wm2k',       20,   150};
+% Multipliers applied to ALL FOUR ullage heat transfer coefficients at once
+% (LOX wall, LOX surface, Jet-A wall, Jet-A surface); see runSensitivity.m
+P.h_sweep_multipliers = [0.25, 0.5, 1, 2, 4];
+
+%% --- 9. Nitrogen Bottle (COTS) ---
 % Selected product: SCOTT 60 Min. 4500 PSI reconditioned cylinder.
 % https://www.scbasalesco.com/product/scott-60-min-4500-psi-carbon-fiber-cylinder-reconditioned/
-% Seller lists 13 lb and 24 x 7 x 7 in, but does not identify a part number,
-% water capacity, or installed valve envelope (valve sold separately).
+% Seller lists no part number or water capacity (valve sold separately).
 % Use the 3M SCOTT 804723-01 assembly as a PROVISIONAL matching reference:
-% https://multimedia.3m.com/mws/media/1575860O/3m-scott-cylinders-brochure.pdf
-% Page 4: EMPTY mass WITH valve = 12.7 lb, FULL = 19.2 lb (do not use full
-% mass as dry mass); 550 in^3 water volume, 24.6 in with valve, 6.9 in OD.
-% Confirm actual cylinder part number and chosen valve before final sizing.
-%
-% Wall thickness and inner diameter are ESTIMATED as this is a carbon fiber
-% wrapped vessel over an aluminum liner (DOT-SP-10915).
-P.use_cots_tank = true;                      % [unitless] true - use COTS tank specs, false - calculate COPV
-P.pressurant_tank_name = 'SCOTT 60 Min 4500 psig (804723-01 reference)';
-
+% https://multimedia.3m.com/mws/media/1575860O/air-cylinders-brochure.pdf
+% "Specifications and Ordering information" table, CGA Threaded, Carbon-Wrapped:
+% 550 in^3 water volume, 12.7 lb empty WITH valve, 19.2 lb full, 7.0 in OD.
+% The team will use its own valve; the brochure valve mass is left in for now.
+P.pressurant_tank_name        = 'SCOTT 60 Min 4500 psig (804723-01 reference)';
 P.cots_tank_mass_kg           = 12.7 * C.LBM_TO_KG; % [kg] Empty assembly WITH valve
-P.cots_tank_volume_m3         = 550 * C.IN_TO_M^3;  % [m^3] Water volume (~9.013 L)
+P.cots_tank_volume_m3         = 550 * C.IN_TO_M^3;  % [m^3] Water volume (9.013 L)
 P.cots_tank_outer_diameter_m  = 6.9 * C.IN_TO_M;    % [m] Reference assembly OD
 P.cots_tank_length_m          = 24.6 * C.IN_TO_M;   % [m] Reference length WITH valve
+P.cots_tank_wall_thickness_m  = 0.012;              % [m] ESTIMATE, thermal-area only (not a strength value)
+P.cots_tank_valve_mass_kg     = 0.6;                % [kg] ESTIMATE, subtracted to get wall thermal mass
 
-% --- ESTIMATED dimensions ---
-% For a 4500 PSI composite cylinder, combined thickness (liner + wrap)
-% is not provided by the seller. Retain 12 mm as a thermal-area estimate;
-% this is not a manufacturer wall specification or a strength calculation.
-P.cots_tank_wall_thickness_m  = 0.012;                                                       % %%% ESTIMATED %%% [m] Wall thickness (~12 mm)
-P.cots_tank_inner_diameter_m  = P.cots_tank_outer_diameter_m - 2 * P.cots_tank_wall_thickness_m; % [m] Inner diameter (computed from OD and wall thickness)
+%% --- 10. Vehicle Geometry & Stack ---
+% The propellant tanks ARE the airframe (structural tanks), so the tank
+% outer diameter equals the vehicle outer diameter. Wall and clearance are
+% zero on purpose, not placeholders.
+P.d_vehicle_outer_m = 8 * C.IN_TO_M;  % [m] Vehicle outer diameter
+P.wall_thickness_m  = 0;              % [m] Separate airframe wall (none: structural tanks)
+P.inner_clearance_m = 0;              % [m] Tank-to-airframe clearance (none: structural tanks)
 
-% --- Internal surface area estimate ---
-% Assumes hemispherical end caps (common for small high-pressure cylinders).
-% Computed from inner diameter and internal volume.
-%   Two hemispheres = one sphere: V_hemi = (4/3)*pi*ri^3
-%   Cylinder length from remaining volume: L_cyl = (V_total - V_hemi) / (pi*ri^2)
-%   Total area = 4*pi*ri^2 (sphere) + 2*pi*ri*L_cyl (cylinder wall)
-ri_cots_m       = P.cots_tank_inner_diameter_m / 2;                                   % [m]   Inner radius
-v_hemi_cots_m3  = (4/3) * pi * ri_cots_m^3;                                           % [m^3] Volume of two hemispherical end caps
-l_cyl_cots_m    = (P.cots_tank_volume_m3 - v_hemi_cots_m3) / (pi * ri_cots_m^2);    % [m]   Length of cylindrical section (internal)
-P.cots_tank_internal_area_m2 = 4*pi*ri_cots_m^2 + 2*pi*ri_cots_m*l_cyl_cots_m;      % %%% ESTIMATED %%% [m^2] Total internal surface area
+% Stack from bottom to top. Lengths are team estimates (Assumptions sheet
+% item 9); tank lengths are calculated.
+P.l_engine_m       = 13 * C.IN_TO_M;  % [m] Engine
+P.gap_engine_lox_m = 10 * C.IN_TO_M;  % [m] Engine bay between engine and LOX tank
+P.gap_lox_fuel_m   = 6 * C.IN_TO_M;   % [m] LOX-to-Jet-A intertank
+P.gap_fuel_pres_m  = 12 * C.IN_TO_M;  % [m] Jet-A-to-nitrogen intertank
+P.l_avionics_bay_m = 12 * C.IN_TO_M;  % [m] Avionics bay above the nitrogen bottle
+P.l_recovery_bay_m = 6 * C.IN_TO_M;   % [m] Recovery bay above avionics
+P.l_nose_cone_m    = 30 * C.IN_TO_M;  % [m] Nose cone
 
-% --- Wall thermal mass ---
-% For the blowdown model, we need the mass and specific heat of the tank
-% wall to track how much thermal energy the wall can supply to the cooling
-% gas.  The total spec-sheet mass includes the valve (~0.6 kg).  We
-% subtract the valve mass to get the wall mass alone.
-P.cots_tank_valve_mass_kg = 0.6;                                                       % %%% ESTIMATED %%% [kg] Approximate mass of the cylinder valve
-P.cots_tank_wall_mass_kg  = P.cots_tank_mass_kg - P.cots_tank_valve_mass_kg;          % [kg]  Tank wall mass (total - valve)
+% Requirement: the transported stack must be at most 150 in. The team's
+% current reading (Assumptions sheet item 8) is "up to the nose cone",
+% so everything except the nose cone counts. Edit the list to change that.
+P.l_stack_max_m = 150 * C.IN_TO_M;    % [m] Stack length limit
+P.stack_sections_in_limit = {'Engine', 'Engine bay', 'LOX tank', 'LOX-Jet-A gap', ...
+    'Jet-A tank', 'Jet-A-N2 gap', 'N2 bottle', 'Avionics bay', 'Recovery bay'};
 
-% --- 1.4 Vehicle Geometry & Materials ---
-% Assumption: Both LOX and Fuel tanks are cylinders of the same diameter
+%% --- 11. Tank Construction ---
+% Basic domed tanks (cylinder + two 2:1 ellipsoidal heads). The detailed
+% dome-and-plate tank design and its mass live in the structures sheet;
+% type that mass into the override fields to use it here.
+P.prescribe_t             = true;              % [logical] true - use the wall thicknesses below
+P.t_cyl_ox_prescribed_m   = 0.125 * C.IN_TO_M; % [m] LOX tank wall (team baseline: 1/8 in 6061)
+P.t_cyl_fuel_prescribed_m = 0.125 * C.IN_TO_M; % [m] Jet-A tank wall (team baseline: 1/8 in aluminum)
+P.m_empty_ox_tank_override_kg   = NaN;         % [kg] NaN - calculate from geometry; a number - use it
+P.m_empty_fuel_tank_override_kg = NaN;         % [kg] NaN - calculate from geometry; a number - use it
 
-% Vehicle OD is exactly eight inches; tank OD accounts for radial space.
-P.d_vehicle_outer_m = 8 * C.IN_TO_M;    % [m] Vehicle outer diameter
-P.wall_thickness_m  = 0*2.54/100;      % [m] Vehicle airframe wall thickness
-P.inner_clearance_m = 0*2.54/100;      % [m] Clearance between tank and vehicle inner wall
-% TODO: replace the inherited zero wall/clearance placeholders from CAD.
-P.d_tank_outer_m = P.d_vehicle_outer_m - 2*P.wall_thickness_m - 2*P.inner_clearance_m; % [m]
+P.material_density_ox_kgm3   = 2700;     % [kg/m^3] 6061 aluminum
+P.material_density_fuel_kgm3 = 2700;     % [kg/m^3] 6061 aluminum (team baseline for now)
+% Used only when prescribe_t = false (ASME hoop formula on MEOP):
+P.material_allowable_stress_ox_pa   = 2.76e8; % [Pa] 6061-T6 parent metal (40 ksi); NOT the welded value
+P.material_allowable_stress_fuel_pa = 2.76e8; % [Pa]
+P.safety_factor              = 1.5;     % [unitless]
+P.joint_efficiency_ox_tank   = 0.8;     % [unitless] PLACEHOLDER
+P.joint_efficiency_fuel_tank = 0.8;     % [unitless] PLACEHOLDER
+P.corrosion_allowance_m      = 0.0002;  % [m]
 
-% --- Tank Stackup Spacing & Order ---
-% These clear axial gaps are included in tank-stack length and its plot.
-% Bottom to top: LOX tank, Jet-A tank, then nitrogen pressurant tank.
-P.gap_lox_fuel_m  = 6 * C.IN_TO_M;   % [m] 6 in between LOX and Jet-A tanks
-P.gap_fuel_pres_m = 12 * C.IN_TO_M;  % [m] 12 in between Jet-A and nitrogen tanks
-P.stack_order     = 'LOX_BOTTOM_BASELINE'; % Order of tanks from bottom to top
+P.ullage_fraction_ox   = 0.05;   % [unitless] Initial gas fraction of the LOX tank volume
+P.ullage_fraction_fuel = 0.001;  % [unitless] Initial gas fraction of the Jet-A tank volume (PLACEHOLDER)
 
-% --- Other Vehicle Sections (Defined for Future Layout Work) ---
-% Listed from bottom to top, excluding the tanks and active gaps above.
-% These lengths are NOT yet included in sizing, the length constraint, or
-% the tank-stack plot. They do not change mass or flight performance.
-P.l_engine_m       = 13 * C.IN_TO_M; % [m] Engine length at the vehicle bottom
-P.gap_engine_lox_m = 10 * C.IN_TO_M; % [m] Engine-bay space between engine and LOX tank
-P.l_avionics_bay_m = 12 * C.IN_TO_M; % [m] Avionics bay immediately above nitrogen tank
-P.l_recovery_bay_m = 6 * C.IN_TO_M;  % [m] Recovery bay above avionics
-P.l_nose_cone_m    = 30 * C.IN_TO_M; % [m] Nose cone above recovery
+%% --- 12. Mass ---
+% Everything except the two propellant tanks, the propellants, the
+% nitrogen bottle and the nitrogen gas: engine, bays, valves, plumbing,
+% fins, avionics, recovery, nose cone. Source: team mass workbook
+% "Total Mass and CG Calcs - Rattler" (2026-11-20), sheet Welded, sum of
+% the fixed lines (50.434 kg) minus the N2 bottle line (5.761 kg).
+% A full itemized mass and CG model is planned separately.
+P.m_misc_and_plumbing_kg = 44.673;  % [kg] ESTIMATE from the team workbook
+P.m_additional_dry_kg    = 0;       % [kg] Extra hardware/payload for mass studies (added once)
 
-% Material Properties for LOX Tank
-P.material_density_ox_kgm3        = 2700;   % %%% TEMPORARY VALUE %%%  [kg/m^3] TODO: Define this value
-P.material_allowable_stress_ox_pa = 2.76e8; % %%% TEMPORARY VALUE %%%  [Pa]     TODO: Define this value
+%% --- 13. Design Limits ---
+P.twr_minimum_ratio = 5;   % [ratio] Liftoff thrust-to-weight (Flight Vehicle Requirements)
 
-% Material Properties for Fuel Tank
-P.material_density_fuel_kgm3          = 2700;   % %%% TEMPORARY VALUE %%%  [kg/m^3] TODO: Define this value
-P.material_allowable_stress_fuel_pa   = 2.76e8; % %%% TEMPORARY VALUE %%%  [Pa]     TODO: Define this value
+%% --- 14. Flight Simulation ---
+P.dt_flight_s     = 0.01;            % [s] RK4 timestep
+P.t_flight_max_s  = 300;             % [s] Maximum flight time simulated
+P.l_launch_tower_m = 30 * C.FT_TO_M; % [m] Launch tower length (team tower, ~30 ft)
+% PLACEHOLDER: four-inch RASAero coefficients applied to the eight-inch
+% reference area. Apogee is provisional until Scorpion aero data exists.
+P.aero_data_file  = '4in_RASAero_CD_data.CSV'; % [text] File at the repository root
 
-% Material Properties for Pressurant Tank
-P.material_density_liner_kgm3             = 2700;   % %%% TEMPORARY VALUE %%%  [kg/m^3] TODO: Define this value
-P.t_liner_m                               = 0;      % %%% TEMPORARY VALUE %%%  [m]      Thickness of COPV liner
-P.material_density_pressurant_kgm3        = 2700;   % %%% TEMPORARY VALUE %%%  [kg/m^3] TODO: Define this value
-P.material_allowable_stress_pressurant_pa = 2.76e8; % %%% TEMPORARY VALUE %%%  [Pa]     TODO: Define this value
+%% --- 15. Outputs ---
+P.writedata     = true;            % [logical] Write the Excel workbook
+P.writefilename = 'Outputs.xlsx';  % [text] Prefixed with the vehicle name in Outputs/
 
-% --- 1.5 Design Margins & Factors ---
-P.safety_factor = 1.5;  % [unitless] Safety factor for pressure vessels
-
-% Joint efficiency can differ based on tank material and welding process
-P.joint_efficiency_ox_tank         = 0.8; % %%% TEMPORARY VALUE %%%  [unitless] TODO: Define this value
-P.joint_efficiency_fuel_tank       = 0.8; % %%% TEMPORARY VALUE %%%  [unitless] TODO: Define this value
-P.joint_efficiency_pressurant_tank = 0.8; % %%% TEMPORARY VALUE %%%  [unitless] TODO: Define this value
-
-P.corrosion_allowance_m = 0.0002;  % %%% TEMPORARY VALUE %%%  [m]        Extra thickness for material degradation
-P.ullage_fraction_ox    = 0.05;     % %%% TEMPORARY VALUE %%%  [unitless] Percent of empty volume in tanks (e.g., 0.1 for 10%)
-P.ullage_fraction_fuel  = 0.001;     % %%% TEMPORARY VALUE %%%  [unitless] Percent of empty volume in tanks (e.g., 0.1 for 10%)
-
-% --- 1.6 Mass Assumptions ---
-% NOTE: The combined mass of miscellaneous items (payload, structure, fins,
-% avionics, recovery) and plumbing (valves, lines) is assumed to equal the
-% total dry tank mass (LOX tank + Fuel tank + Pressurant tank, all empty).
-% calcMassAndSizing computes that baseline allowance after tank masses are
-% known. The extra mass below is then added ONCE to that allowance.
-P.m_additional_dry_kg = 0; % [kg] Added hardware/payload mass for vehicle mass studies
-% This mass stays onboard through burnout. It changes vehicle mass, TWR and
-% flight performance, but does not change bottle geometry or thermal mass.
-% Leave it at zero to use only the existing miscellaneous/plumbing allowance.
-
-% --- 1.7 Design Constraints ---
-P.l_airframe_max_m  = 3.048;   % [m]     Maximum allowable vehicle length
-P.twr_minimum_ratio = 5;       % [ratio] Thrust to Weight ratio
-% Other vehicle sections above are reserved for future layout work. Keep
-% this separate allowance at zero while the constraint covers tanks/gaps.
-P.l_non_tank_allowance_m = 0;  % [m] Additional length included in the sizing constraint
-
-% --- 1.8 Pressurant Thermal Analysis Parameters ---
-% These inputs control the transient ullage gas thermal model
-
-% Toggle: true = use transient thermal model (more accurate, lower mass)
-%         false = use isothermal model only (conservative worst-case)
-P.use_thermal_model = true; % [unitless] true - use transient thermal model, false - isothermal only
-
-% Convective heat transfer coefficient [W/(m^2*K)]
-% This is the most important and most uncertain parameter in the analysis.
-% It controls how fast the ullage gas loses heat to the propellant surface.
-% Recommended values:
-%   Conservative (quiescent):       h = 50   W/(m^2*K) — use for structural sizing
-%   Moderate (natural convection):  h = 100  W/(m^2*K) — use for mass budgets
-%   Aggressive (forced convection): h = 200  W/(m^2*K) — performance upper bound
-P.h_convection_ox_wm2k   = 100;   % [W/(m^2*K)] Heat transfer coefficient for LOX tank (big effect)
-P.h_convection_fuel_wm2k = 100;    % [W/(m^2*K)] Heat transfer coefficient for Fuel tank (not that big of an effect, there isn't as much of a temp. diff.)
-
-% Nitrogen gas specific heat at constant pressure
-% Approximately constant over the 90-294 K range at moderate pressures.
-P.cp_n2_jkgk = 1040;              % [J/(kg*K)] Specific heat of N2 at constant pressure
-
-% Timestep for the thermal simulation (forward Euler method)
-% 0.01 s gives 2000 steps over the maximum 20 s burn.
-P.dt_thermal_s = 0.01;            % [s] Timestep for the transient thermal model
-
-% --- 1.8b Pressurant Blowdown Model Parameters ---
-% The blowdown model tracks the pressurant tank gas temperature as it
-% cools due to expansion during the burn.  This cooling means the gas
-% entering the propellant tanks gets progressively colder, which increases
-% the total pressurant mass requirement compared to the V1 thermal model.
-%
-% Toggle: true = coupled blowdown + thermal model (most accurate)
-%         false = V1 thermal model only (constant inlet temp, optimistic)
-P.use_blowdown_model = true; % [unitless] true - coupled blowdown model, false - V1 constant inlet temp
-
-% Nitrogen gas properties (additional, needed for blowdown energy balance)
-P.cv_n2_jkgk = 743;    % [J/(kg*K)]  Specific heat of N2 at constant volume
-P.gamma_n2   = 1.4;    % [unitless]  Specific heat ratio for N2, gamma = cp/cv
-
-% Internal convective heat transfer coefficient for the pressurant tank wall
-% This controls how fast the aluminum tank wall can heat the expanding gas.
-
-P.h_wall_pressurant_wm2k = 50;    % [W/(m^2*K)] Internal convective HTC for pressurant tank (conservative)
-
-% Aluminum 6061 specific heat (for tank wall thermal mass)
-P.c_wall_pressurant_jkgk = 896;   % [J/(kg*K)]  Specific heat of Al 6061
-
-% --- 1.9 Vehicle Aerodynamic Properties ---
-P.dt_flight_s = 0.01;      % [s] RK4 flight integration timestep
-P.t_flight_max_s = 300;    % [s] Maximum flight integration horizon
-% PLACEHOLDER: four-inch RASAero coefficients, applied to the eight-inch
-% reference area. Replace with Scorpion aero data; apogee is provisional.
-model_root = fileparts(fileparts(mfilename('fullpath')));
-rasaero_data = readtable(fullfile(model_root, '4in_RASAero_CD_data.CSV'));
-P.rasaero_data_0_AoA = rasaero_data(rasaero_data.Alpha == 0,:); P.rasaero_data_0_AoA = P.rasaero_data_0_AoA(1:end-1,:);  % [~] Seperate out data for 0 degree angle of attack (also trim to be same size as 4 deg array)
-P.rasaero_data_2_AoA = rasaero_data(rasaero_data.Alpha == 2,:); P.rasaero_data_2_AoA = P.rasaero_data_2_AoA(1:end-1,:);  % [~] Seperate out data for 2 degree angle of attack (also trim to be same size as 4 deg array)
-P.rasaero_data_4_AoA = rasaero_data(rasaero_data.Alpha == 4,:);                                                            % [~] Seperate out data for 4 degree angle of attack
-
-% --- 2.0 Write Data to Excel Spreadsheet ---
-P.writedata = true;                 % [unitless] true - write outputs to excel spreadsheet, false - do not write outputs
-P.writefilename = 'Outputs.xlsx';   % [unitless] Name of excel file to write outputs to
+%% --- 16. Placeholder List (printed at the start of every run) ---
+% {field, why it is a placeholder}. Remove a row once the value is sourced.
+P.placeholder_inputs = { ...
+    'residual_fraction',            'No residual estimate yet (0 = everything is burned)';
+    'ullage_fraction_fuel',         'Assumed initial gas fraction in the Jet-A tank';
+    'thrust_efficiency_ratio',      'Two 7% losses from the propulsion lead, no source';
+    'T_ullage_start_ox_k',          'Assumed initial gas temperature after pre-press and hold';
+    'T_wall_ullage_start_ox_k',     'Model setting; depends on chill-down and hold';
+    'h_ullage_wall_ox_wm2k',        'Estimated heat transfer between the gas and the wall';
+    'h_ullage_surface_ox_wm2k',     'Estimated heat transfer between the gas and the liquid surface';
+    'lox_gas_dissolution_fraction', 'Literature estimate for nitrogen uptake by liquid oxygen';
+    'cots_tank_wall_thickness_m',   'Estimate for bottle heat-transfer area';
+    'cots_tank_valve_mass_kg',      'Estimate; team will use its own valve';
+    'm_misc_and_plumbing_kg',       'Team mass workbook estimate (Nov 20)';
+    'aero_data_file',               'Four-inch RASAero data on an eight-inch body'};
 
 end
